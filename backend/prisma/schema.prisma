@@ -1,0 +1,121 @@
+// My Attendance — Prisma schema
+// Maps directly to SRS section 4 (FR-1 to FR-4)
+// Default datasource is PostgreSQL (SRS constraint: PostgreSQL/MySQL, open-source).
+// For local dev without installing Postgres, see backend/README.md for the SQLite swap.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  TEACHER
+  ADMIN
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum SessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+// FR-1: Authentication & Role-Based Access
+model User {
+  id            String   @id @default(uuid())
+  name          String
+  email         String   @unique
+  passwordHash  String
+  role          Role
+  rollNumber    String?  @unique // students only
+  createdAt     DateTime @default(now())
+
+  coursesTaught      Course[]           @relation("TeacherCourses")
+  enrollments        Enrollment[]
+  attendanceMarks    AttendanceRecord[] @relation("StudentAttendance")
+  sessionsCreated    ClassSession[]     @relation("TeacherSessions")
+  auditActions       AuditLog[]         @relation("AdminActions")
+}
+
+model Course {
+  id          String       @id @default(uuid())
+  code        String       @unique
+  name        String
+  teacherId   String
+  teacher     User         @relation("TeacherCourses", fields: [teacherId], references: [id])
+  enrollments Enrollment[]
+  sessions    ClassSession[]
+  createdAt   DateTime     @default(now())
+}
+
+model Enrollment {
+  id        String @id @default(uuid())
+  studentId String
+  courseId  String
+  student   User   @relation(fields: [studentId], references: [id])
+  course    Course @relation(fields: [courseId], references: [id])
+
+  @@unique([studentId, courseId])
+}
+
+// FR-4.1: Admin-managed official holiday calendar
+model Holiday {
+  id          String   @id @default(uuid())
+  date        DateTime @db.Date
+  description String
+  createdAt   DateTime @default(now())
+
+  @@unique([date])
+}
+
+// A single class meeting for a course, on a specific date/slot
+model ClassSession {
+  id         String        @id @default(uuid())
+  courseId   String
+  course     Course        @relation(fields: [courseId], references: [id])
+  teacherId  String
+  teacher    User          @relation("TeacherSessions", fields: [teacherId], references: [id])
+  scheduledAt DateTime
+  status     SessionStatus @default(SCHEDULED)
+  isDoubleLab Boolean      @default(false) // SRS Assumption: double lab = 2 credits
+  attendance AttendanceRecord[]
+  createdAt  DateTime      @default(now())
+}
+
+// FR-2: Real-time attendance recording (roll call)
+model AttendanceRecord {
+  id         String            @id @default(uuid())
+  sessionId  String
+  session    ClassSession      @relation(fields: [sessionId], references: [id])
+  studentId  String
+  student    User              @relation("StudentAttendance", fields: [studentId], references: [id])
+  status     AttendanceStatus  @default(PRESENT) // FR-2.1: roster defaults to Present
+  markedAt   DateTime          @default(now())
+  overriddenBy String?
+  overrideReason String?
+
+  @@unique([sessionId, studentId])
+}
+
+// FR-4.2: Audit trail for manual overrides by admins
+model AuditLog {
+  id               String   @id @default(uuid())
+  adminId          String
+  admin            User     @relation("AdminActions", fields: [adminId], references: [id])
+  attendanceRecordId String
+  action           String   // e.g. "STATUS_OVERRIDE"
+  previousStatus   String
+  newStatus        String
+  reason           String
+  timestamp        DateTime @default(now())
+}
